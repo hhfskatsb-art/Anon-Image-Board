@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Anon Image Board</title>
+  <meta name="description" content="Post images and comment anonymously." />
+  <style>
+    :root{
+      --bg:#0b1020; --card:#121a33; --muted:#8090b0; --text:#e8eefc; --accent:#6ea8fe; --accent2:#8ef0c8; --danger:#ff7a7a;
+      --border:rgba(255,255,255,.08);
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{margin:0;background:radial-gradient(1200px 600px at 10% -10%, #14214a 0%, transparent 60%) , var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial,sans-serif;}
+    header{position:sticky;top:0;backdrop-filter:blur(8px);background:linear-gradient(180deg, rgba(11,16,32,.85), rgba(11,16,32,.5));border-bottom:1px solid var(--border);z-index:10}
+    .nav{max-width:960px;margin:0 auto;padding:14px 16px;display:flex;align-items:center;gap:14px}
+    .title{font-weight:800;letter-spacing:.2px}
+    .title span{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+    .container{max-width:960px;margin:18px auto;padding:0 16px 80px}
+
+    .card{background:linear-gradient(180deg, rgba(18,26,51,.9), rgba(18,26,51,.75));border:1px solid var(--border);border-radius:20px;box-shadow:0 10px 30px rgba(0,0,0,.25);overflow:hidden}
+    .card.pad{padding:16px}
+
+    .uploader{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end}
+    .uploader .row{display:flex;gap:10px;align-items:center}
+    input[type="file"], input[type="text"], button{border-radius:14px;border:1px solid var(--border);background:#0f1630;color:var(--text)}
+    input[type="file"]{padding:10px}
+    input[type="text"]{padding:10px 12px;width:100%}
+    button{padding:10px 14px;cursor:pointer}
+    button.primary{background:linear-gradient(90deg,var(--accent),var(--accent2));color:#051022;border:0;font-weight:700}
+    button[disabled]{opacity:.6;cursor:not-allowed}
+    .note{color:var(--muted);font-size:.9rem}
+    .hint{font-size:.85rem;color:var(--muted)}
+    .progress{height:6px;background:#1a2448;border-radius:999px;overflow:hidden}
+    .progress > div{height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2))}
+
+    .feed{display:grid;gap:16px;margin-top:16px}
+    .post{display:grid;gap:8px}
+    .meta{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:.9rem;padding:0 12px}
+    .imgWrap{background:#0d142a}
+    .imgWrap img{display:block;width:100%;height:auto;object-fit:contain;max-height:75vh}
+
+    .comments{border-top:1px solid var(--border);padding:12px}
+    .comment{padding:10px 12px;border:1px solid var(--border);border-radius:12px;margin-bottom:8px;background:#0e1631}
+    .comment .time{color:var(--muted);font-size:.8rem;margin-top:4px}
+    .commentForm{display:flex;gap:8px;margin-top:6px}
+    .empty{color:var(--muted);text-align:center;padding:22px}
+
+    .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#091024;border:1px solid var(--border);padding:10px 14px;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.35);display:none}
+    .toast.show{display:block}
+    .error{color:var(--danger)}
+    footer{color:var(--muted);font-size:.85rem;max-width:960px;margin:24px auto;padding:0 16px}
+    a{color:var(--accent)}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <div class="title">Anon <span>Image Board</span></div>
+      <div class="hint">No accounts • Anonymous uploads • Be kind</div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="card pad">
+      <form id="uploadForm" class="uploader" autocomplete="off">
+        <div>
+          <label class="note">Upload image (PNG/JPG/WebP ≤ 5MB)</label>
+          <input id="fileInput" type="file" accept="image/*" required />
+          <div class="progress" style="margin-top:10px"><div id="bar"></div></div>
+          <div id="status" class="hint" style="margin-top:8px"></div>
+        </div>
+        <div class="row">
+          <button id="postBtn" class="primary" type="submit" disabled>Post image</button>
+        </div>
+      </form>
+      <div class="hint" style="margin-top:8px">Uploads are public. Do not post illegal or harmful content. Moderation is enforced via file type/size checks; owners of the Firebase project should monitor and remove any abuse.</div>
+    </div>
+
+    <div id="feed" class="feed"></div>
+    <div id="empty" class="empty" style="display:none">No posts yet. Be the first to share something nice ✨</div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <!-- Firebase (Compat SDK for simplicity) -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-storage-compat.js"></script>
+
+  <script>
+    // 1) Replace with your Firebase web app config (Firebase Console → Project settings → Your apps → Web app)
+    const firebaseConfig = {
+      apiKey: "YOUR_FIREBASE_API_KEY",
+      authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT_ID.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    // --- App init
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+    const storage = firebase.storage();
+
+    // Anonymous sign-in (no account needed for users)
+    auth.signInAnonymously().catch(err => showToast(err.message, true));
+
+    // --- DOM refs
+    const fileInput = document.getElementById('fileInput');
+    const uploadForm = document.getElementById('uploadForm');
+    const postBtn = document.getElementById('postBtn');
+    const statusEl = document.getElementById('status');
+    const bar = document.getElementById('bar');
+    const feed = document.getElementById('feed');
+    const empty = document.getElementById('empty');
+
+    // Enable button when a valid file is chosen
+    fileInput.addEventListener('change', () => {
+      const f = fileInput.files && fileInput.files[0];
+      postBtn.disabled = !f || !isValidImage(f);
+      statusEl.textContent = '';
+      bar.style.width = '0%';
+    });
+
+    // --- Upload logic
+    uploadForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      if (!isValidImage(file)) { showToast('Unsupported file. Use PNG/JPG/WebP ≤ 5MB', true); return; }
+
+      // Simple client rate-limit: 1 upload / 20 sec per browser
+      const now = Date.now();
+      const last = Number(localStorage.getItem('lastUploadTs') || 0);
+      if (now - last < 20_000) { showToast('Slow down a bit before posting again 🙂', true); return; }
+
+      postBtn.disabled = true;
+      statusEl.textContent = 'Uploading…';
+      bar.style.width = '0%';
+
+      try {
+        const fn = uniqueName(file);
+        const ref = storage.ref().child('images/' + fn);
+        const task = ref.put(file, { contentType: file.type, cacheControl: 'public, max-age=31536000' });
+
+        task.on('state_changed', (snap) => {
+          const pct = Math.round((snap.bytesTransferred / snap.totalBytes) * 100);
+          bar.style.width = pct + '%';
+          statusEl.textContent = `Uploading… ${pct}%`;
+        });
+
+        await task;
+        const url = await ref.getDownloadURL();
+
+        // Create post document after upload (so rules can require imageUrl & createdAt)
+        await db.collection('posts').add({
+          imageUrl: url,
+          storagePath: 'images/' + fn,
+          createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+
+        localStorage.setItem('lastUploadTs', String(now));
+        uploadForm.reset();
+        postBtn.disabled = true;
+        statusEl.textContent = 'Uploaded!';
+        showToast('Image posted successfully');
+        bar.style.width = '100%';
+        setTimeout(()=>{ bar.style.width = '0%'; statusEl.textContent=''; }, 1200);
+      } catch (err) {
+        console.error(err);
+        showToast(err.message || 'Upload failed', true);
+        postBtn.disabled = false;
+      }
+    });
+
+    // --- Feed (realtime)
+    const postsQuery = db.collection('posts').orderBy('createdAt', 'desc').limit(50);
+    postsQuery.onSnapshot((snap) => {
+      if (snap.empty) {
+        feed.innerHTML = '';
+        empty.style.display = 'block';
+        return;
+      }
+      empty.style.display = 'none';
+      // Re-render list keeping listeners tidy
+      feed.innerHTML = '';
+      snap.forEach(doc => renderPost(doc.id, doc.data()));
+    }, (err) => showToast(err.message, true));
+
+    // Render a single post card
+    function renderPost(id, data) {
+      const card = el('article', 'card post');
+
+      const metaTop = el('div', 'meta');
+      const when = el('div');
+      when.textContent = formatWhen(data.createdAt);
+      metaTop.appendChild(when);
+      card.appendChild(metaTop);
+
+      const imgWrap = el('div', 'imgWrap');
+      const img = new Image();
+      img.loading = 'lazy';
+      img.alt = 'User submitted image';
+      img.src = data.imageUrl;
+      imgWrap.appendChild(img);
+      card.appendChild(imgWrap);
+
+      const comments = el('div', 'comments');
+      const list = el('div');
+      list.id = `comments-${id}`;
+      comments.appendChild(list);
+
+      // Comment form
+      const form = el('form', 'commentForm');
+      form.autocomplete = 'off';
+      const input = el('input');
+      input.type = 'text';
+      input.placeholder = 'Write a comment (max 300 chars)…';
+      input.maxLength = 300;
+      const btn = el('button');
+      btn.type = 'submit';
+      btn.textContent = 'Comment';
+      form.append(input, btn);
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const text = (input.value || '').trim();
+        if (!text) return;
+        btn.disabled = true;
+        try {
+          await db.collection('posts').doc(id).collection('comments').add({
+            text,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          });
+          input.value = '';
+        } catch (err) { showToast(err.message, true); }
+        btn.disabled = false;
+      });
+
+      comments.appendChild(form);
+      card.appendChild(comments);
+
+      // Attach realtime comments
+      db.collection('posts').doc(id).collection('comments')
+        .orderBy('createdAt', 'asc').limit(100)
+        .onSnapshot((snap) => {
+          list.innerHTML = '';
+          snap.forEach(c => list.appendChild(renderComment(c.data())));
+        });
+
+      feed.appendChild(card);
+    }
+
+    function renderComment(data) {
+      const wrap = el('div', 'comment');
+      const p = el('div');
+      p.textContent = String(data.text || ''); // avoid HTML injection
+      const t = el('div', 'time');
+      t.textContent = formatWhen(data.createdAt);
+      wrap.append(p, t);
+      return wrap;
+    }
+
+    // Helpers
+    function el(tag, cls){ const x = document.createElement(tag); if(cls) x.className = cls; return x; }
+
+    function uniqueName(file){
+      const ext = (file.type || '').split('/')[1] || 'bin';
+      const rand = Math.random().toString(36).slice(2, 9);
+      return `${Date.now()}-${rand}.${ext}`;
+    }
+
+    function isValidImage(file){
+      const okType = /^image\/(png|jpe?g|webp|gif)$/i.test(file.type);
+      const okSize = file.size <= 5 * 1024 * 1024; // 5MB
+      return okType && okSize;
+    }
+
+    function formatWhen(ts){
+      if (!ts) return 'just now';
+      const d = ts.toDate ? ts.toDate() : new Date(ts);
+      const diff = (Date.now() - d.getTime()) / 1000;
+      const units = [
+        ['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]
+      ];
+      for (const [unit, sec] of units){ if (Math.abs(diff) >= sec) { const val = Math.round(diff/sec); return new Intl.RelativeTimeFormat(undefined,{numeric:'auto'}).format(-val, unit); }}
+      return 'just now';
+    }
+
+    function showToast(msg, isErr=false){
+      const t = document.getElementById('toast');
+      t.textContent = msg; t.className = 'toast show' + (isErr ? ' error' : '');
+      setTimeout(()=>{ t.className='toast'; }, 2500);
+    }
+  </script>
+
+  <!--
+  ================= FIREBASE SECURITY RULES (copy into Firebase Console) =================
+
+  // Firestore rules (Console → Build → Firestore Database → Rules)
+  rules_version = '2';
+  service cloud.firestore {
+    match /databases/{database}/documents {
+      match /posts/{postId} {
+        allow read: if true;
+        // Only allow creating posts that include imageUrl & createdAt, and keep fields tight.
+        allow create: if request.resource.data.keys().hasOnly(['imageUrl','storagePath','createdAt']) &&
+                       request.resource.data.imageUrl is string &&
+                       request.resource.data.storagePath is string &&
+                       request.resource.data.imageUrl.size() < 2000 &&
+                       request.resource.data.storagePath.size() < 200 &&
+                       request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+
+        match /comments/{commentId} {
+          allow read: if true;
+          allow create: if request.resource.data.keys().hasOnly(['text','createdAt']) &&
+                         request.resource.data.text is string &&
+                         request.resource.data.text.size() <= 300 &&
+                         request.resource.data.createdAt == request.time;
+          allow update, delete: if false;
+        }
+      }
+    }
+  }
+
+  // Storage rules (Console → Build → Storage → Rules)
+  rules_version = '2';
+  service firebase.storage {
+    match /b/{bucket}/o {
+      match /images/{allPaths=**} {
+        allow read: if true; // public images
+        allow write: if request.resource.size < 5 * 1024 * 1024 &&
+                      request.resource.contentType.matches('image/.*');
+      }
+    }
+  }
+
+  ======================================================================
+  -->
+</body>
+</html>
